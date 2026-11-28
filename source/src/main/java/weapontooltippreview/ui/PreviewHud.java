@@ -141,7 +141,7 @@ final class PreviewHud {
         GL11.glPopAttrib();
     }
 
-    /** Corner brackets around the scene and (with hintAlpha > 0) the threat hint bar below it. */
+    /** Corner brackets around the scene and (with hintAlpha > 0) the key hint bar below it. */
     void drawFrame(float x, float y, float w, float h, float hintAlpha, float hintY, float hintH, float alpha) {
         GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_CURRENT_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_LINE_BIT);
         GL11.glDisable(GL11.GL_TEXTURE_2D);

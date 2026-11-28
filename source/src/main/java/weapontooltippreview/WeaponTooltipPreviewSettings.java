@@ -1,6 +1,7 @@
 package weapontooltippreview;
 
 import com.fs.starfarer.api.GameState;
+import com.fs.starfarer.api.combat.DamageType;
 import lunalib.lunaSettings.LunaSettings;
 import org.lwjgl.input.Keyboard;
 
@@ -12,11 +13,22 @@ import java.util.Locale;
  */
 public final class WeaponTooltipPreviewSettings {
 
-    /** How the dummy uses its shield. */
+    /** How the dummy uses its shield in a live preview. */
     public enum ShieldMode {
-        ALWAYS_ON,
-        ALWAYS_OFF,
-        FLUCTUATING
+        ALWAYS_ON("ON"),
+        ALWAYS_OFF("OFF"),
+        FLUCTUATING("Fluctuating");
+
+        public final String label;
+
+        ShieldMode(String label) {
+            this.label = label;
+        }
+
+        public ShieldMode next() {
+            ShieldMode[] values = values();
+            return values[(ordinal() + 1) % values.length];
+        }
     }
 
     private static final String MOD_ID = "weapon_tooltip_preview";
@@ -41,7 +53,9 @@ public final class WeaponTooltipPreviewSettings {
     private static float previewDelay = DEFAULT_PREVIEW_DELAY;
     private static boolean sound = true;
     private static String dummyVariantId = DEFAULT_DUMMY_VARIANT_ID;
-    private static ShieldMode shieldMode = ShieldMode.FLUCTUATING;
+    /** Explicit shield mode chosen in settings, or {@code null} for Auto (by damage type). */
+    private static ShieldMode shieldModeOverride;
+    private static int shieldModeKey = Keyboard.KEY_F4;
     private static int threatModeKey = Keyboard.KEY_F5;
     private static int threatMissileKey = Keyboard.KEY_F6;
     private static int threatWingKey = Keyboard.KEY_F7;
@@ -87,8 +101,21 @@ public final class WeaponTooltipPreviewSettings {
         return dummyVariantId;
     }
 
-    public static ShieldMode shieldMode() {
-        return shieldMode;
+    /**
+     * Initial shield mode for a preview of the given weapon damage type ({@code null} for fighter wings).
+     * When settings are on Auto, Kinetic defaults to ON, HE/Fragmentation to OFF, and Energy/Other/Wings to Fluctuating.
+     */
+    public static ShieldMode shieldModeFor(DamageType damageType) {
+        if (shieldModeOverride != null) return shieldModeOverride;
+        if (damageType == DamageType.KINETIC) return ShieldMode.ALWAYS_ON;
+        if (damageType == DamageType.HIGH_EXPLOSIVE || damageType == DamageType.FRAGMENTATION) {
+            return ShieldMode.ALWAYS_OFF;
+        }
+        return ShieldMode.FLUCTUATING;
+    }
+
+    public static int shieldModeKey() {
+        return shieldModeKey;
     }
 
     public static int threatModeKey() {
@@ -136,18 +163,22 @@ public final class WeaponTooltipPreviewSettings {
 
         String shield = LunaSettings.getString(MOD_ID, "WeaponTooltipPreview_shieldMode");
         String key = shield == null ? "" : shield.trim().toLowerCase(Locale.ROOT);
-        shieldMode = key.equals("always on") ? ShieldMode.ALWAYS_ON
-                : key.equals("always off") ? ShieldMode.ALWAYS_OFF : ShieldMode.FLUCTUATING;
+        shieldModeOverride = key.equals("always on") ? ShieldMode.ALWAYS_ON
+                : key.equals("always off") ? ShieldMode.ALWAYS_OFF
+                : key.equals("fluctuating") ? ShieldMode.FLUCTUATING
+                : null;
 
+        shieldModeKey = keySetting("WeaponTooltipPreview_shieldModeKey", Keyboard.KEY_F4);
         threatModeKey = keySetting("WeaponTooltipPreview_threatModeKey", Keyboard.KEY_F5);
         threatMissileKey = keySetting("WeaponTooltipPreview_threatMissileKey", Keyboard.KEY_F6);
         threatWingKey = keySetting("WeaponTooltipPreview_threatWingKey", Keyboard.KEY_F7);
-        Log.info("settings: mod %s (tooltips %s, campaign codex %s, battle codex %s), delay %s (%.2fs), sound %s, dummy %s, shield %s, threat keys %s %s %s",
+        Log.info("settings: mod %s (tooltips %s, campaign codex %s, battle codex %s), delay %s (%.2fs), sound %s, dummy %s, shield %s, keys shield=%s threat=%s %s %s",
                 previewsEnabled ? "on" : "off", tooltipPreviewsEnabled ? "on" : "off",
                 campaignCodexPreviewsEnabled ? "on" : "off", battleCodexPreviewsEnabled ? "on" : "off",
                 delayEnabled ? "on" : "off", previewDelay, sound ? "on" : "off",
-                dummyVariantId, shieldMode, Keyboard.getKeyName(threatModeKey), Keyboard.getKeyName(threatMissileKey),
-                Keyboard.getKeyName(threatWingKey));
+                dummyVariantId, shieldModeOverride != null ? shieldModeOverride : "AUTO",
+                Keyboard.getKeyName(shieldModeKey), Keyboard.getKeyName(threatModeKey),
+                Keyboard.getKeyName(threatMissileKey), Keyboard.getKeyName(threatWingKey));
     }
 
     private static int keySetting(String fieldId, int defaultKey) {

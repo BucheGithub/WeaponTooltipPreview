@@ -61,10 +61,11 @@ public final class TargetDummy {
     private final Vector2f dummyPosition;
     private final boolean drifts;
     private final Loadout loadout;
-    private final ShieldMode shieldMode = WeaponTooltipPreviewSettings.shieldMode();
+    private ShieldMode shieldMode;
 
     private ShipAPI ship;
     private float time;
+    private float shieldTime;
     private float salvoTimer;
 
     /** What the deployed dummy carries; null when it launches no missiles or no wing. */
@@ -78,13 +79,14 @@ public final class TargetDummy {
      * A drifting dummy sways across the line of fire to show guided shots.
      */
     TargetDummy(CombatEngineAPI engine, ShipAPI weaponHost, ShipVariantAPI variant, Vector2f dummyPosition,
-                boolean drifts, Loadout loadout) {
+                boolean drifts, Loadout loadout, ShieldMode shieldMode) {
         this.engine = engine;
         this.weaponHost = weaponHost;
         this.variant = variant;
         this.dummyPosition = dummyPosition;
         this.drifts = drifts;
         this.loadout = loadout;
+        this.shieldMode = shieldMode;
         deploy();
     }
 
@@ -132,6 +134,12 @@ public final class TargetDummy {
         return loadout == Loadout.THREATS && threatVersion != ThreatSelection.version();
     }
 
+    /** Changes how this preview's dummy uses its shield immediately, starting a fresh fluctuate cycle. */
+    public void setShieldMode(ShieldMode shieldMode) {
+        this.shieldMode = shieldMode;
+        this.shieldTime = 0f;
+    }
+
     /**
      * Holds its shield on, off, or alternating, facing the weapon host, and sways or holds still.
      * Fires at the WeaponHost and keeps wings engaged.
@@ -139,10 +147,11 @@ public final class TargetDummy {
     void step(float dt) {
         if (!ship.isAlive()) return;
         time += dt;
+        shieldTime += dt;
         ShieldAPI shield = ship.getShield();
         if (shield != null) {
             boolean up = shieldMode == ShieldMode.ALWAYS_ON
-                    || shieldMode == ShieldMode.FLUCTUATING && ((int) (time / SHIELD_PHASE)) % 2 == 0;
+                    || shieldMode == ShieldMode.FLUCTUATING && ((int) (shieldTime / SHIELD_PHASE)) % 2 == 0;
             if (up && !shield.isOn() && !ship.getFluxTracker().isOverloadedOrVenting()) shield.toggleOn();
             if (!up && shield.isOn()) shield.toggleOff();
             shield.forceFacing(VectorUtils.getAngle(ship.getLocation(), weaponHost.getLocation()));
@@ -192,6 +201,7 @@ public final class TargetDummy {
         ship = Scenario.deploy(engine, member, Scenario.DEPLOY_CR, Scenario.ENEMY_OWNER, dummyPosition, 180f);
         launchers = launchersAt(launcherBySlot.keySet());
         time = 0f;
+        shieldTime = 0f;
         salvoTimer = FIRST_SALVO_DELAY;
         if (!launchers.isEmpty()) ship.setShipTarget(weaponHost);
         if (loadout == Loadout.THREATS) {

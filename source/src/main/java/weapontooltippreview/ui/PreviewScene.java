@@ -2,8 +2,10 @@ package weapontooltippreview.ui;
 
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.campaign.BaseCustomUIPanelPlugin;
+import com.fs.starfarer.api.combat.DamageType;
 import com.fs.starfarer.api.combat.ShipAPI;
 import com.fs.starfarer.api.input.InputEventAPI;
+import com.fs.starfarer.api.loading.WeaponSpecAPI;
 import com.fs.starfarer.api.ui.Alignment;
 import com.fs.starfarer.api.ui.CustomPanelAPI;
 import com.fs.starfarer.api.ui.Fonts;
@@ -21,6 +23,7 @@ import org.lwjgl.opengl.Display;
 import org.lwjgl.util.vector.Vector2f;
 import weapontooltippreview.Log;
 import weapontooltippreview.WeaponTooltipPreviewSettings;
+import weapontooltippreview.WeaponTooltipPreviewSettings.ShieldMode;
 import weapontooltippreview.scenario.NoPreviewException;
 import weapontooltippreview.scenario.PreviewSubject;
 import weapontooltippreview.scenario.RefitShip;
@@ -53,14 +56,17 @@ final class PreviewScene extends BaseCustomUIPanelPlugin {
     static final float EXPAND_DURATION = 0.18f;
     static final float MIN_EXPAND_HEIGHT = 2f;
     static final int SCAN_DEPTH = 2;
-    /** The threat key line: its box and the gap above it. */
-    static final float THREAT_HINT_HEIGHT = 24f;
+    /** Gap between the preview viewport and the key hint box below it. */
+    private static final float HINT_GAP = 6f;
     private static final float STATUS_LINE_HEIGHT = 20f;
-    /** As tall as the game's own F1 hint box under the tooltip: the font's line (10) plus 8. */
-    private static final float THREAT_HINT_BOX_HEIGHT = 18f;
+    /** Single-row key hint box: matches the game's F1 hint box (the font's 10px line plus 8px padding). */
+    private static final float HINT_BOX_SINGLE_HEIGHT = 18f;
+    /** Two-row key hint box for point defense previews (two 10px lines, 5px row gap, 4px top/bottom padding, 1px descender room). */
+    private static final float HINT_BOX_DOUBLE_HEIGHT = 34f;
     /** The text sits in the box as in the game's hint: 4 below the top, 7 in from the left. */
-    private static final float THREAT_HINT_PAD = 4f;
-    private static final float THREAT_HINT_INDENT = 7f;
+    private static final float HINT_PAD = 4f;
+    private static final float HINT_ROW_PAD = 5f;
+    private static final float HINT_INDENT = 7f;
     /** Full-static hold and fade durations after expansion completes. */
     private static final float STATIC_HOLD = 0.06f;
     private static final float STATIC_FADE = 0.14f;
@@ -102,10 +108,17 @@ final class PreviewScene extends BaseCustomUIPanelPlugin {
     private UIComponentAPI clipSource;
     private final EngineSandbox.Clip clip = new EngineSandbox.Clip();
     private UIComponentAPI statusLine;
-    /** The threat key line, rewritten when a key changes it; null without the line. */
-    private LabelAPI threatHint;
+    /** Active shield mode for this preview; starts from the damage-type default and cycles on F4. */
+    private ShieldMode shieldMode;
+    /** Whether this preview also shows point-defense threat keys (F5–F7). */
+    private final boolean hasThreatHints;
+    /** Key hint rows under the scene, rewritten when a key changes them; secondary is null on non-PD previews. */
+    private LabelAPI hintPrimary;
+    private LabelAPI hintSecondary;
     private int threatHintVersion;
-    /** Room under the scene taken by the threat key line. */
+    /** Height of the bracketed hint box (0 before createPanel, e.g. prewarm). */
+    private float hintBoxHeight;
+    /** Room under the scene taken by the key hint box plus its gap. */
     private float hintHeight;
 
     private EngineSandbox sandbox;
@@ -138,6 +151,8 @@ final class PreviewScene extends BaseCustomUIPanelPlugin {
         this.subject = subject;
         this.refit = refit;
         this.sceneTargetHeight = sceneTargetHeight;
+        this.shieldMode = initialShieldMode(subject);
+        this.hasThreatHints = ThreatSelection.appliesTo(subject);
         if (opening == Opening.EXPAND_STATIC) {
             this.expanding = true;
             this.staticHoldRemaining = STATIC_HOLD;
@@ -150,6 +165,15 @@ final class PreviewScene extends BaseCustomUIPanelPlugin {
         }
     }
 
+    private static ShieldMode initialShieldMode(PreviewSubject subject) {
+        DamageType damageType = null;
+        if (subject != null && subject.weaponId != null) {
+            WeaponSpecAPI spec = Global.getSettings().getWeaponSpec(subject.weaponId);
+            if (spec != null) damageType = spec.getDamageType();
+        }
+        return WeaponTooltipPreviewSettings.shieldModeFor(damageType);
+    }
+
     /** Called by the watcher once the panel reaches its full expanded height. */
     void finishExpanding() {
         expanding = false;
@@ -160,18 +184,18 @@ final class PreviewScene extends BaseCustomUIPanelPlugin {
         clipSource = source;
     }
 
-    /** Creates the CustomPanel hosting this scene, its hidden "Preview unavailable" label, and optional threat hint. */
+    /** Creates the CustomPanel hosting this scene, its hidden "Preview unavailable" label, and the key hint bar. */
     CustomPanelAPI createPanel(float width) {
-        boolean threatHint = ThreatSelection.appliesTo(subject);
-        CustomPanelAPI panel = Global.getSettings().createCustom(width,
-                sceneTargetHeight + (threatHint ? THREAT_HINT_HEIGHT : 0f), this);
+        hintBoxHeight = hasThreatHints ? HINT_BOX_DOUBLE_HEIGHT : HINT_BOX_SINGLE_HEIGHT;
+        hintHeight = hintBoxHeight + HINT_GAP;
+        CustomPanelAPI panel = Global.getSettings().createCustom(width, sceneTargetHeight + hintHeight, this);
         TooltipMakerAPI status = panel.createUIElement(width, STATUS_LINE_HEIGHT, false);
         LabelAPI line = status.addPara("Preview unavailable", Misc.getGrayColor(), 0f);
         line.setAlignment(Alignment.MID);
         panel.addUIElement(status).inTL(0f, (sceneTargetHeight - STATUS_LINE_HEIGHT) / 2f);
         statusLine = status;
         status.setOpacity(0f);
-        if (threatHint) addThreatHint(panel);
+        addKeyHints(panel);
         return panel;
     }
 
@@ -235,35 +259,52 @@ final class PreviewScene extends BaseCustomUIPanelPlugin {
         }
     }
 
-    /** The threat keys on one line at the bottom of the panel. */
-    private void addThreatHint(CustomPanelAPI panel) {
-        hintHeight = THREAT_HINT_HEIGHT;
-        TooltipMakerAPI element = panel.createUIElement(panel.getPosition().getWidth() - THREAT_HINT_INDENT,
-                THREAT_HINT_BOX_HEIGHT, false);
+    /** Key hints at the bottom of the panel: row 1 is F4 shield mode, row 2 (on PD previews) is F5–F7 threats. */
+    private void addKeyHints(CustomPanelAPI panel) {
+        TooltipMakerAPI element = panel.createUIElement(panel.getPosition().getWidth() - HINT_INDENT,
+                hintBoxHeight, false);
         element.setParaFont(Fonts.ORBITRON_12);
-        threatHint = element.addPara("", THREAT_HINT_PAD);
-        panel.addUIElement(element).inBL(THREAT_HINT_INDENT, 0f);
-        writeThreatHint();
-        if (staticIntensity() > 0f) threatHint.setOpacity(1f - staticIntensity());
+        // Non-empty placeholders ensure row 1 has a real 1-line height before row 2 is placed beneath it.
+        hintPrimary = element.addPara(" ", HINT_PAD);
+        if (hasThreatHints) hintSecondary = element.addPara(" ", HINT_ROW_PAD);
+        panel.addUIElement(element).inBL(HINT_INDENT, 0f);
+        writeKeyHints();
+        if (staticIntensity() > 0f) setHintOpacity(1f - staticIntensity());
     }
 
-    private boolean showsThreatHint() {
-        return threatHint != null && !failed && !expanding && staticHoldRemaining <= 0f;
+    private void setHintOpacity(float opacity) {
+        if (hintPrimary != null) hintPrimary.setOpacity(opacity);
+        if (hintSecondary != null) hintSecondary.setOpacity(opacity);
     }
 
-    /** Side by side and in the colours of the F1/F2 hint */
-    private void writeThreatHint() {
-        ThreatSelection.Mode mode = ThreatSelection.mode();
+    private boolean showsKeyHints() {
+        return hintPrimary != null && !failed && !expanding && staticHoldRemaining <= 0f;
+    }
+
+    /** Side by side and in the colours of the F1/F2 hint. */
+    private void writeKeyHints() {
         Color key = Misc.getHighlightColor(), active = Misc.getGrayColor(), inactive = active.darker();
-        String[] parts = {
-                Keyboard.getKeyName(WeaponTooltipPreviewSettings.threatModeKey()), mode.label,
-                Keyboard.getKeyName(WeaponTooltipPreviewSettings.threatMissileKey()), ThreatSelection.missileLabel(),
-                Keyboard.getKeyName(WeaponTooltipPreviewSettings.threatWingKey()), ThreatSelection.wingLabel()};
-        threatHint.setText(String.format("%s %s  %s %s  %s %s", (Object[]) parts));
-        threatHint.setHighlight(parts);
-        threatHint.setHighlightColors(key, active, key, mode.missiles ? active : inactive, key,
+        String[] row1 = {keyName(WeaponTooltipPreviewSettings.shieldModeKey()), "Shield: " + shieldMode.label};
+        hintPrimary.setText(String.format("%s %s", (Object[]) row1));
+        hintPrimary.setHighlight(row1);
+        hintPrimary.setHighlightColors(key, active);
+        if (!hasThreatHints) return;
+
+        ThreatSelection.Mode mode = ThreatSelection.mode();
+        String[] row2 = {
+                keyName(WeaponTooltipPreviewSettings.threatModeKey()), mode.label,
+                keyName(WeaponTooltipPreviewSettings.threatMissileKey()), ThreatSelection.missileLabel(),
+                keyName(WeaponTooltipPreviewSettings.threatWingKey()), ThreatSelection.wingLabel()};
+        hintSecondary.setText(String.format("%s %s  %s %s  %s %s", (Object[]) row2));
+        hintSecondary.setHighlight(row2);
+        hintSecondary.setHighlightColors(key, active, key, mode.missiles ? active : inactive, key,
                 mode.wings ? active : inactive);
         threatHintVersion = ThreatSelection.version();
+    }
+
+    private static String keyName(int keyCode) {
+        String name = Keyboard.getKeyName(keyCode);
+        return name != null ? name : "?";
     }
 
     @Override
@@ -278,9 +319,9 @@ final class PreviewScene extends BaseCustomUIPanelPlugin {
         if (expanding || staticHoldRemaining > 0f || staticFadeRemaining > 0f) {
             staticClock += dt;
         }
-        if (threatHint != null && threatHintVersion != ThreatSelection.version()) writeThreatHint();
+        if (hasThreatHints && hintPrimary != null && threatHintVersion != ThreatSelection.version()) writeKeyHints();
         if (expanding) {
-            if (threatHint != null) threatHint.setOpacity(0f);
+            setHintOpacity(0f);
             return;
         }
         try {
@@ -289,24 +330,24 @@ final class PreviewScene extends BaseCustomUIPanelPlugin {
                 // Populate the first frame silently, then prime the sound listener so it is in position before shot #1.
                 step(MAX_STEP, false);
                 primeListener();
-                if (threatHint != null && (staticHoldRemaining > 0f || staticFadeRemaining > 0f)) {
-                    threatHint.setOpacity(0f);
+                if (staticHoldRemaining > 0f || staticFadeRemaining > 0f) {
+                    setHintOpacity(0f);
                 }
                 return;
             }
             if (staticHoldRemaining > 0f) {
                 staticHoldRemaining = Math.max(0f, staticHoldRemaining - dt);
-                if (threatHint != null) threatHint.setOpacity(0f);
+                setHintOpacity(0f);
                 primeListener();
                 return;
             }
             if (staticFadeRemaining > 0f) {
                 staticFadeRemaining = Math.max(0f, staticFadeRemaining - dt);
-                if (threatHint != null) threatHint.setOpacity(1f - staticIntensity());
+                setHintOpacity(1f - staticIntensity());
                 primeListener();
                 return;
             }
-            if (threatHint != null) threatHint.setOpacity(1f);
+            setHintOpacity(1f);
             step(amount, true);
         } catch (NoPreviewException e) {
             fail(e.getMessage(), null);
@@ -315,7 +356,7 @@ final class PreviewScene extends BaseCustomUIPanelPlugin {
         }
     }
 
-    /** Scene viewport height within the panel: grows top-down to sceneTargetHeight before revealing the threat hint below. */
+    /** Scene viewport height within the panel: grows top-down to sceneTargetHeight before revealing the key hints below. */
     private float sceneHeight() {
         if (expanding) return Math.min(pos.getHeight(), sceneTargetHeight);
         return pos.getHeight() - hintHeight;
@@ -335,7 +376,7 @@ final class PreviewScene extends BaseCustomUIPanelPlugin {
         HUD.drawBackground(pos.getX(), y, pos.getWidth(), h, alphaMult);
     }
 
-    /** The scene takes the panel above the threat key line. */
+    /** The scene takes the panel above the key hint bar. */
     @Override
     public void render(float alphaMult) {
         if (pos == null) return;
@@ -355,8 +396,8 @@ final class PreviewScene extends BaseCustomUIPanelPlugin {
         if (staticInt > 0f) {
             HUD.drawStatic(x, y, w, h, staticInt, staticClock, alphaMult);
         }
-        float hintAlpha = showsThreatHint() ? (1f - staticInt) * alphaMult : 0f;
-        HUD.drawFrame(x, y, w, h, hintAlpha, pos.getY(), THREAT_HINT_BOX_HEIGHT, alphaMult);
+        float hintAlpha = showsKeyHints() ? (1f - staticInt) * alphaMult : 0f;
+        HUD.drawFrame(x, y, w, h, hintAlpha, pos.getY(), hintBoxHeight, alphaMult);
     }
 
     private EngineSandbox.Clip currentClip() {
@@ -382,18 +423,28 @@ final class PreviewScene extends BaseCustomUIPanelPlugin {
         if (disposed || failed) return;
         if (Global.getFocusManager().getAllEventsFocusOwner() instanceof TextFieldAPI) return;
         if (GRAPHICSLIB_ENABLED) processGraphicsLibToggleKey(events);
-        if (showsThreatHint()) processThreatKeys(events);
+        if (showsKeyHints()) processHotkeys(events);
     }
 
-    /** While a point defense preview shows its threat keys, each one cycles its part of what the dummy launches. */
-    private static void processThreatKeys(List<InputEventAPI> events) {
+    /** Cycles shield mode on all previews, and point-defense threats when the threat keys are shown. */
+    private void processHotkeys(List<InputEventAPI> events) {
         for (InputEventAPI event : events) {
             if (event.isConsumed() || !event.isKeyDownEvent()) continue;
             int key = event.getEventValue();
-            if (key == WeaponTooltipPreviewSettings.threatModeKey()) ThreatSelection.cycleMode();
-            else if (key == WeaponTooltipPreviewSettings.threatMissileKey()) ThreatSelection.cycleMissile();
-            else if (key == WeaponTooltipPreviewSettings.threatWingKey()) ThreatSelection.cycleWing();
-            else continue;
+            if (key == Keyboard.KEY_NONE) continue;
+            if (key == WeaponTooltipPreviewSettings.shieldModeKey()) {
+                shieldMode = shieldMode.next();
+                if (scenario != null) scenario.targetDummy().setShieldMode(shieldMode);
+                writeKeyHints();
+            } else if (hasThreatHints && key == WeaponTooltipPreviewSettings.threatModeKey()) {
+                ThreatSelection.cycleMode();
+            } else if (hasThreatHints && key == WeaponTooltipPreviewSettings.threatMissileKey()) {
+                ThreatSelection.cycleMissile();
+            } else if (hasThreatHints && key == WeaponTooltipPreviewSettings.threatWingKey()) {
+                ThreatSelection.cycleWing();
+            } else {
+                continue;
+            }
             event.consume();
         }
     }
@@ -429,7 +480,7 @@ final class PreviewScene extends BaseCustomUIPanelPlugin {
         try {
             acquired.swapIn();
             try {
-                scenario = Scenario.spawn(acquired.api(), subject, refit, acquired.beginScene());
+                scenario = Scenario.spawn(acquired.api(), subject, refit, acquired.beginScene(), shieldMode);
                 rearmArcRenderer();
             } finally {
                 acquired.swapOut();
@@ -598,7 +649,7 @@ final class PreviewScene extends BaseCustomUIPanelPlugin {
         }
         endScene(t != null);
         if (statusLine != null) statusLine.setOpacity(1f);
-        if (threatHint != null) threatHint.setOpacity(0f);
+        setHintOpacity(0f);
     }
 
     private void endScene(boolean failure) {

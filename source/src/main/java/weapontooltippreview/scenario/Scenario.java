@@ -14,6 +14,7 @@ import com.fs.starfarer.api.loading.WeaponSpecAPI;
 import org.lazywizard.lazylib.MathUtils;
 import org.lwjgl.util.vector.Vector2f;
 import weapontooltippreview.Log;
+import weapontooltippreview.WeaponTooltipPreviewSettings.ShieldMode;
 
 import java.util.List;
 import java.util.Locale;
@@ -61,7 +62,7 @@ public final class Scenario {
     /** Counts down to the next setup; negative while none is due. */
     private float newSetupTimer = -1f;
 
-    private Scenario(CombatEngineAPI engine, WeaponHost weaponHost) {
+    private Scenario(CombatEngineAPI engine, WeaponHost weaponHost, ShieldMode shieldMode) {
         this.engine = engine;
         this.weaponHost = weaponHost;
         ShipVariantAPI dummyVariant = TargetDummy.stockVariantWithoutWeapons();
@@ -74,7 +75,7 @@ public final class Scenario {
             float previewRange = Math.max(weapon.getRange(), MIN_WEAPON_RANGE);
             dummyPosition = new Vector2f(mount.x + previewRange + shieldRadius * (1f - RANGE_OVERLAP), mount.y);
             targetDummy = new TargetDummy(engine, weaponHost.ship(), dummyVariant, dummyPosition, drifts,
-                    weaponHost.pointDefense() ? TargetDummy.Loadout.THREATS : TargetDummy.Loadout.NONE);
+                    weaponHost.pointDefense() ? TargetDummy.Loadout.THREATS : TargetDummy.Loadout.NONE, shieldMode);
             frameScene(0f, drifts ? TargetDummy.DRIFT_AMPLITUDE : 0f);
             canSplit = !weaponHost.pointDefense() && weapon.getRange() >= SPLIT_VIEW_MIN_RANGE;
             details = String.format(Locale.ROOT, "tracking '%s'%s", weapon.getSpec().getTrackingStr(),
@@ -84,7 +85,7 @@ public final class Scenario {
             float distance = wingDummyDistance(dummyVariant.getHullSpec().getCollisionRadius());
             dummyPosition = new Vector2f(carrier.getLocation().x + distance, carrier.getLocation().y);
             targetDummy = new TargetDummy(engine, carrier, dummyVariant, dummyPosition, false,
-                    TargetDummy.Loadout.POINT_DEFENSE);
+                    TargetDummy.Loadout.POINT_DEFENSE, shieldMode);
             frameScene(RUN_MARGIN, 0f);
             canSplit = false;
             FighterWingSpecAPI wing = weaponHost.wing();
@@ -97,8 +98,9 @@ public final class Scenario {
     }
 
     /** The weapon's or the wing's scene, spawned around the weapon host the factory picks. */
-    public static Scenario spawn(CombatEngineAPI engine, PreviewSubject subject, RefitShip refit, Vector2f origin) {
-        return new Scenario(engine, WeaponHostFactory.create(engine, subject, refit, origin));
+    public static Scenario spawn(CombatEngineAPI engine, PreviewSubject subject, RefitShip refit, Vector2f origin,
+                                 ShieldMode shieldMode) {
+        return new Scenario(engine, WeaponHostFactory.create(engine, subject, refit, origin), shieldMode);
     }
 
     /** Per-frame before the engine step. */
