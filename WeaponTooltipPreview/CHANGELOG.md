@@ -1,5 +1,12 @@
 # Changelog
 
+## Version 0.4.3 (2026-11-29)
+- Codex previews: weapon and fighter wing Codex pages now show a live combat preview above the description in the campaign, on the title screen, and in battle (BETA), clipped to the Codex scroll pane and individually toggleable in LunaLib settings.
+- Floating damage numbers: enemy impacts (target dummy, missiles and fighters) now display floating damage numbers for shield, armor, hull and EMP (electric cyan), scaled to a consistent UI size, vertically separated so simultaneous damage types stay readable, and toggleable in LunaLib settings (requires Starsector's "Show damage floaties" setting).
+- Smart dummy shield mode and live toggle: "Auto" shield mode now matches the weapon's damage type (Kinetic: ON, HE/Fragmentation: OFF, Energy/Other/Wings: Fluctuating), and a new hotkey (F4 by default, configurable in LunaLib) cycles the dummy's shield mode live on any preview.
+- Optional hover delay and static animation: added "Add Delay" and a configurable delay slider in LunaLib settings that expands the preview with a short static lock-on animation; reorganized LunaLib settings into General, Preview, and Key Bindings sections.
+- Bugfixes and compatibility: fixed previews starting without sound on the first shot, fixed missing Unicode glyphs, and stripped additional potentially conflicting combat plugins from the preview engine.
+
 ## Version 0.4.2 (2026-11-21)
 - Ultra-long-range split views under GraphicsLib: weapons whose split-view span exceeds the screen width (such as 10,000-range missiles) now render each pane in its own scissored pass instead of falling back to single-pane view.
 - Generalized required hullmods on generic hosts: weapons that declare a required hullmod in their tooltip data (such as Threat's Fragment Swarm or Nightcross Armory's Stardust Nebula) automatically equip that hullmod on generic previews while leaving refit ships as fitted.
