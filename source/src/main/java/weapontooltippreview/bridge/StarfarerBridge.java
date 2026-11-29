@@ -1,5 +1,6 @@
 package weapontooltippreview.bridge;
 
+import com.fs.starfarer.api.combat.CombatEngineAPI;
 import com.fs.starfarer.campaign.CampaignState;
 import com.fs.starfarer.codex2.CodexDetailPanel;
 import com.fs.starfarer.codex2.CodexDialog;
@@ -11,6 +12,9 @@ import com.fs.starfarer.ui.impl.StandardTooltipV2;
 import com.fs.graphics.anim.AnimationManager;
 import com.fs.state.AppState;
 import weapontooltippreview.Log;
+
+import java.util.List;
+import java.util.Map;
 
 /**
  * What the mod needs from the game's core and cannot call directly, resolved once at application load.
@@ -55,8 +59,17 @@ public final class StarfarerBridge {
     public static Refl.ReflectedField codexScroller;
     public static Refl.ReflectedField codexMainText;
 
+    // optional: the game's floating damage text manager, failure = unscaled vanilla floaties
+    private static Refl.ReflectedMethod engineGetFloatyManager;
+    private static Refl.ReflectedField floatyList;
+    private static Refl.ReflectedField floatyCountMap;
+    private static Refl.ReflectedField floatyBaseSize;
+    private static Refl.ReflectedField floatyPulseSize;
+    private static boolean floatyScalingFailed;
+
     private static boolean ready;
     private static boolean codexReady;
+    private static boolean floatyReady;
 
     private StarfarerBridge() {
     }
@@ -125,6 +138,101 @@ public final class StarfarerBridge {
         } catch (Throwable t) {
             Log.error("bridge: the codex detail panel is missing; codex previews disabled", t);
         }
+
+        try {
+            Refl.ReflectedMethod getManager = method(CombatEngine.class, "getFloatingTextManager");
+            Class<?> managerClass = getManager.returnType;
+            Refl.ReflectedField list = Refl.fieldOfType(managerClass, List.class, false);
+            Refl.ReflectedField countMap = Refl.fieldOfType(managerClass, Map.class, false);
+            if (list == null || countMap == null) {
+                throw new IllegalStateException("FloatingTextManager missing List/Map fields");
+            }
+            engineGetFloatyManager = getManager;
+            floatyList = list;
+            floatyCountMap = countMap;
+            floatyReady = true;
+        } catch (Throwable t) {
+            Log.error("bridge: the game's floating text manager is missing; floaties stay at vanilla world size", t);
+        }
+    }
+
+    /** Adjusts active vanilla damage floaties to the given base and hit-pulse sizes in world units. */
+    public static void scaleDamageFloaties(CombatEngineAPI engine, float baseWorldSize, float pulseWorldSize) {
+        if (floatyScalingFailed || !floatyReady || engine == null || baseWorldSize <= 0f) return;
+        try {
+            Object manager = engineGetFloatyManager.invoke(engine);
+            if (manager == null) return;
+            List<?> items = (List<?>) floatyList.get(manager);
+            if (items == null || items.isEmpty()) return;
+
+            if (floatyBaseSize == null || floatyPulseSize == null) {
+                for (Object item : items) {
+                    if (resolveFloatySizeFields(item) || floatyScalingFailed) break;
+                }
+                if (floatyBaseSize == null || floatyPulseSize == null) return;
+            }
+
+            for (Object item : items) {
+                floatyBaseSize.set(item, baseWorldSize);
+                floatyPulseSize.set(item, pulseWorldSize);
+            }
+        } catch (Throwable t) {
+            floatyScalingFailed = true;
+            Log.error("bridge: damage floaty scaling failed; floaties stay at vanilla world size", t);
+        }
+    }
+
+    /** Clears all active vanilla floaties and entity ref-counts from the engine's floating text manager. */
+    public static void clearDamageFloaties(CombatEngineAPI engine) {
+        if (!floatyReady || engine == null) return;
+        try {
+            Object manager = engineGetFloatyManager.invoke(engine);
+            if (manager == null) return;
+            List<?> items = (List<?>) floatyList.get(manager);
+            if (items != null) items.clear();
+            Map<?, ?> counts = (Map<?, ?>) floatyCountMap.get(manager);
+            if (counts != null) counts.clear();
+        } catch (Throwable t) {
+            Log.error("bridge: clearing vanilla floating text manager failed", t);
+        }
+    }
+
+    /**
+     * Lazily identifies the obfuscated base-size (default 18f) and hit-pulse (default 8f) float fields on a freshly
+     * created vanilla floaty item by matching their default values uniquely.
+     */
+    private static boolean resolveFloatySizeFields(Object floatyItem) {
+        if (floatyItem == null) return false;
+        try {
+            Refl.ReflectedField base = null, pulse = null;
+            int baseMatches = 0, pulseMatches = 0;
+            for (Refl.ReflectedField f : Refl.fields(floatyItem.getClass())) {
+                if (f.isStatic || f.type != float.class) continue;
+                float val = (Float) f.get(floatyItem);
+                if (Math.abs(val - 18f) < 1e-4f) {
+                    base = f;
+                    baseMatches++;
+                } else if (Math.abs(val - 8f) < 1e-4f) {
+                    pulse = f;
+                    pulseMatches++;
+                }
+            }
+            // Wait for an item whose damage/facing does not collide with 18f or 8f so both fields are identified uniquely.
+            if (baseMatches == 1 && pulseMatches == 1) {
+                floatyBaseSize = base;
+                floatyPulseSize = pulse;
+                return true;
+            }
+            if (baseMatches == 0 || pulseMatches == 0) {
+                floatyScalingFailed = true;
+                Log.error("bridge: could not locate floaty size fields on " + floatyItem.getClass().getName()
+                        + "; floaties stay at vanilla world size");
+            }
+        } catch (Throwable t) {
+            floatyScalingFailed = true;
+            Log.error("bridge: floaty size field lookup failed; floaties stay at vanilla world size", t);
+        }
+        return false;
     }
 
     /** Returns the active state's codex overlay panel, or null if unsupported. */

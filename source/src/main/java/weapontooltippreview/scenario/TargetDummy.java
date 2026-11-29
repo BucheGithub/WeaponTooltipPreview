@@ -16,6 +16,7 @@ import com.fs.starfarer.api.loading.WeaponGroupSpec;
 import com.fs.starfarer.api.loading.WeaponGroupType;
 import com.fs.starfarer.api.loading.WeaponSlotAPI;
 import com.fs.starfarer.api.util.Misc;
+import com.fs.starfarer.combat.entities.Ship;
 import org.lazywizard.lazylib.VectorUtils;
 import org.lwjgl.util.vector.Vector2f;
 import weapontooltippreview.Log;
@@ -199,6 +200,7 @@ public final class TargetDummy {
                 : loadout == Loadout.POINT_DEFENSE ? withPointDefense() : variant;
         FleetMemberAPI member = Global.getFactory().createFleetMember(FleetMemberType.SHIP, loaded);
         ship = Scenario.deploy(engine, member, Scenario.DEPLOY_CR, Scenario.ENEMY_OWNER, dummyPosition, 180f);
+        if (ship instanceof Ship) ((Ship) ship).setSuppressFloaties(true);
         launchers = launchersAt(launcherBySlot.keySet());
         time = 0f;
         shieldTime = 0f;

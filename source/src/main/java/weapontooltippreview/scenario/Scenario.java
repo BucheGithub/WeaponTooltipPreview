@@ -54,6 +54,7 @@ public final class Scenario {
     private final CombatEngineAPI engine;
     private final WeaponHost weaponHost;
     private final TargetDummy targetDummy;
+    private final DamageFloaties damageFloaties;
     public final Vector2f dummyPosition;
     public float frameMinX, frameMaxX, frameCenterX, frameCenterY, frameHalfHeight;
     /** The scene may show as a split view based on weapon range, each ship in a split pane. */
@@ -65,6 +66,8 @@ public final class Scenario {
     private Scenario(CombatEngineAPI engine, WeaponHost weaponHost, ShieldMode shieldMode) {
         this.engine = engine;
         this.weaponHost = weaponHost;
+        this.damageFloaties = new DamageFloaties(engine);
+        engine.getListenerManager().addListener(damageFloaties);
         ShipVariantAPI dummyVariant = TargetDummy.stockVariantWithoutWeapons();
         WeaponAPI weapon = weaponHost.weapon();
         String details;
@@ -100,25 +103,37 @@ public final class Scenario {
     /** The weapon's or the wing's scene, spawned around the weapon host the factory picks. */
     public static Scenario spawn(CombatEngineAPI engine, PreviewSubject subject, RefitShip refit, Vector2f origin,
                                  ShieldMode shieldMode) {
+        engine.getListenerManager().removeListenerOfClass(DamageFloaties.class);
         return new Scenario(engine, WeaponHostFactory.create(engine, subject, refit, origin), shieldMode);
     }
 
-    /** Per-frame before the engine step. */
-    public void beforeStep(float dt) {
-        advanceSetup(dt);
+    /** Per-frame before the engine step. Returns true if the setup was reset on this frame. */
+    public boolean beforeStep(float dt) {
+        damageFloaties.clearPendingHits();
+        boolean reset = advanceSetup(dt);
         weaponHost.step(dt, targetDummy.ship());
         targetDummy.step(dt);
+        return reset;
+    }
+
+    /** Keeps floaty spawn offsets proportional to the active camera zoom. */
+    public void setUnitsPerUi(float unitsPerUi) {
+        damageFloaties.setUnitsPerUi(unitsPerUi);
     }
 
     /** New setup when the dummy dies, magazine is empty, or player changes setup. */
-    private void advanceSetup(float dt) {
+    private boolean advanceSetup(float dt) {
         if (newSetupTimer >= 0f) {
             newSetupTimer -= dt;
-            if (newSetupTimer < 0f) newSetup();
-            return;
+            if (newSetupTimer < 0f) {
+                newSetup();
+                return true;
+            }
+            return false;
         }
         if (targetDummy.threatsChanged()) {
             newSetup();
+            return true;
         } else if (!targetDummy.ship().isAlive()) {
             newSetupTimer = DESTROYED_DELAY;
             Log.info("dummy destroyed: new setup in %.0f s", DESTROYED_DELAY);
@@ -126,11 +141,13 @@ public final class Scenario {
             newSetupTimer = MAGAZINE_SPENT_DELAY;
             Log.info("%s magazine spent: new setup in %.0f s", weaponHost.weapon().getId(), MAGAZINE_SPENT_DELAY);
         }
+        return false;
     }
 
     /** A full magazine and a fresh dummy. */
     private void newSetup() {
         newSetupTimer = -1f;
+        damageFloaties.clearPendingHits();
         weaponHost.refillMagazine();
         targetDummy.replace();
     }

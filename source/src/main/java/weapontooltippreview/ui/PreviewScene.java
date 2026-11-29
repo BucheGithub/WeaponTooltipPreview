@@ -531,7 +531,7 @@ final class PreviewScene extends BaseCustomUIPanelPlugin {
                     directed && WeaponTooltipPreviewSettings.sound() ? scenario.listenerPosition() : FAR_AWAY);
             long t0 = System.nanoTime();
             float step = Math.min(dt, MAX_STEP);
-            if (directed) scenario.beforeStep(step);
+            if (directed && scenario.beforeStep(step)) sandbox.clearFloaties();
             sandbox.advance(step);
             if (scenario.targetDummy().ship() != arcTarget) rearmArcRenderer();
             if (arcRenderer != null) arcRenderer.advance(step);
@@ -551,9 +551,10 @@ final class PreviewScene extends BaseCustomUIPanelPlugin {
     private void drawScene(float x, float y, float w, float h, Runnable overlay, EngineSandbox.Clip activeClip) {
         layout(x, y, w, h);
         long t0 = System.nanoTime();
+        boolean renderFloaties = WeaponTooltipPreviewSettings.damageFloaties();
         sandbox.swapIn();
         try {
-            sandbox.render(panes, paneCount, PreviewHud.BACKGROUND, overlay, activeClip);
+            sandbox.render(panes, paneCount, PreviewHud.BACKGROUND, overlay, activeClip, renderFloaties);
         } finally {
             sandbox.swapOut();
         }
@@ -572,6 +573,8 @@ final class PreviewScene extends BaseCustomUIPanelPlugin {
 
         if (split) {
             paneCount = 2;
+            float splitUnitsPerUi = paneWorldH / paneH;
+            s.setUnitsPerUi(splitUnitsPerUi);
             Pane left = panes[0];
             left.uiX = x;
             left.uiY = y + PreviewHud.SPLIT_STRIP_UI;
@@ -581,6 +584,7 @@ final class PreviewScene extends BaseCustomUIPanelPlugin {
             left.worldHeight = paneWorldH;
             left.worldX = s.frameMinX;
             left.worldY = s.weaponHost().ship().getLocation().y - paneWorldH / 2f;
+            left.unitsPerUi = splitUnitsPerUi;
             placeInPixels(left);
 
             Pane right = panes[1];
@@ -592,12 +596,14 @@ final class PreviewScene extends BaseCustomUIPanelPlugin {
             right.worldHeight = paneWorldH;
             right.worldX = s.frameMaxX - paneWorldW;
             right.worldY = s.dummyPosition.y - paneWorldH / 2f;
+            right.unitsPerUi = splitUnitsPerUi;
             placeInPixels(right);
 
             // Multi-pass rendering handles views whose combined span exceeds the screen width under GraphicsLib.
             return;
         }
         float singleUnitsPerUi = Math.max(span / w, 2f * s.frameHalfHeight / h);
+        s.setUnitsPerUi(singleUnitsPerUi);
         paneCount = 1;
         Pane p = panes[0];
         p.uiX = x;
@@ -608,6 +614,7 @@ final class PreviewScene extends BaseCustomUIPanelPlugin {
         p.worldHeight = h * singleUnitsPerUi;
         p.worldX = s.frameCenterX - p.worldWidth / 2f;
         p.worldY = s.frameCenterY - p.worldHeight / 2f;
+        p.unitsPerUi = singleUnitsPerUi;
         placeInPixels(p);
     }
 

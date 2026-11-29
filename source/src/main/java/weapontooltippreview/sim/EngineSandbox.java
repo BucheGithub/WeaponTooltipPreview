@@ -72,6 +72,9 @@ public final class EngineSandbox {
     private static final long IDLE_NANOS = 60_000_000_000L;
     /** Consecutive engine creation failures before previews are switched off for the rest of the game session. */
     private static final int MAX_CREATE_FAILURES = 3;
+    /** Target vanilla damage floaty sizes in UI units (vanilla defaults are 18f base + 8f pulse in world units). */
+    private static final float FLOATY_BASE_UI_SIZE = 11.5f;
+    private static final float FLOATY_PULSE_UI_SIZE = 4.5f;
 
     private static EngineSandbox shared;
     private static boolean inUse;
@@ -186,6 +189,8 @@ public final class EngineSandbox {
             sandbox.engine.setDoNotEndCombat(true);
             // Otherwise a deployed flagship (the refit ship) becomes the player ship.
             sandbox.engine.setPlayerHasControlledShip(true);
+            // Keeps vanilla damage floaties from being viewport-culled before the first render or across split panes.
+            sandbox.engine.getViewport().setEverythingNearViewport(true);
         } catch (RuntimeException | Error e) {
             sandbox.destroyWhileSwapped();
             throw e;
@@ -262,7 +267,20 @@ public final class EngineSandbox {
         doomed.addAll(engine.getAsteroids());
         for (CombatEntityAPI entity : doomed) engine.removeEntity(entity);
         for (BeamAPI beam : new ArrayList<>(engine.getBeams())) engine.removeObject(beam);
+        clearFloaties();
         engine.getCustomData().keySet().removeIf(key -> key.startsWith(NO_AI_FLAGS_KEY_PREFIX));
+    }
+
+    /** Clears active vanilla floating texts from the preview engine; call while swapped in. */
+    public void clearFloaties() {
+        requireSwapped();
+        StarfarerBridge.clearDamageFloaties(engine);
+    }
+
+    private void scaleFloaties(float unitsPerUi) {
+        if (unitsPerUi <= 0f) return;
+        StarfarerBridge.scaleDamageFloaties(engine, FLOATY_BASE_UI_SIZE * unitsPerUi,
+                FLOATY_PULSE_UI_SIZE * unitsPerUi);
     }
 
     /** One simulation step; call while swapped in. */
@@ -276,6 +294,7 @@ public final class EngineSandbox {
     public static class View {
         public int pixelX, pixelY, pixelWidth, pixelHeight;
         public float worldX, worldY, worldWidth, worldHeight;
+        public float unitsPerUi;
     }
 
     /**
@@ -343,7 +362,8 @@ public final class EngineSandbox {
      * FBO passes assume it does, copies the rendered sub-rectangle, restores the full dirty background unscissored, and
      * clips each blitted view against {@code clip}.
      */
-    public void render(View[] views, int count, float[] backgroundRgb, Runnable worldOverlay, Clip clip) {
+    public void render(View[] views, int count, float[] backgroundRgb, Runnable worldOverlay, Clip clip,
+                       boolean renderFloaties) {
         requireSwapped();
 
         GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
@@ -352,6 +372,7 @@ public final class EngineSandbox {
         GL11.glMatrixMode(GL11.GL_MODELVIEW);
         GL11.glPushMatrix();
         try {
+            if (renderFloaties && count > 0) scaleFloaties(views[0].unitsPerUi);
             if (!graphicsLibActive()) {
                 setShieldMipmaps(true);
                 try {
@@ -361,15 +382,15 @@ public final class EngineSandbox {
                         aimCamera(view.pixelX, view.pixelY, view.pixelWidth, view.pixelHeight, view.worldX, view.worldY,
                                 view.worldWidth, view.worldHeight);
                         fillBackground(backgroundRgb, view.worldX, view.worldY, view.worldWidth, view.worldHeight);
-                        engine.render(false);
+                        engine.render(renderFloaties);
                     }
                 } finally {
                     setShieldMipmaps(false);
                 }
             } else if (fitsOneRender(views, count)) {
-                renderGraphicsLibSinglePass(views, count, backgroundRgb, clip);
+                renderGraphicsLibSinglePass(views, count, backgroundRgb, clip, renderFloaties);
             } else {
-                renderGraphicsLibMultiPass(views, count, backgroundRgb, clip);
+                renderGraphicsLibMultiPass(views, count, backgroundRgb, clip, renderFloaties);
             }
             if (worldOverlay != null) {
                 for (int i = 0; i < count; i++) {
@@ -465,7 +486,8 @@ public final class EngineSandbox {
     }
 
     /** Renders all views in one GraphicsLib engine pass when their combined world span fits on screen. */
-    private void renderGraphicsLibSinglePass(View[] views, int count, float[] backgroundRgb, Clip clip) {
+    private void renderGraphicsLibSinglePass(View[] views, int count, float[] backgroundRgb, Clip clip,
+                                             boolean renderFloaties) {
         int screenWidth = screenWidthPixels(), screenHeight = screenHeightPixels();
         float[] bounds = worldBounds(views, count);
         float unitsPerPixelX = views[0].worldWidth / views[0].pixelWidth;
@@ -497,7 +519,7 @@ public final class EngineSandbox {
         setShieldMipmaps(true);
         try {
             unsetGraphicsLibForeground();
-            engine.render(false);
+            engine.render(renderFloaties);
         } finally {
             unsetGraphicsLibForeground();
             setShieldMipmaps(false);
@@ -516,7 +538,8 @@ public final class EngineSandbox {
      * Renders each view separately at (0, 0) when their combined world span is wider than the screen (e.g. very long
      * range split views), packing each rendered pane side-by-side into sceneCopy before restoring the screen once.
      */
-    private void renderGraphicsLibMultiPass(View[] views, int count, float[] backgroundRgb, Clip clip) {
+    private void renderGraphicsLibMultiPass(View[] views, int count, float[] backgroundRgb, Clip clip,
+                                            boolean renderFloaties) {
         int screenWidth = screenWidthPixels(), screenHeight = screenHeightPixels();
         int maxW = 1, maxH = 1;
         for (int i = 0; i < count; i++) {
@@ -552,7 +575,7 @@ public final class EngineSandbox {
                         clearH * unitsPerPixelY);
                 GL11.glClearColor(0f, 0f, 0f, 0f);
                 unsetGraphicsLibForeground();
-                engine.render(false);
+                engine.render(renderFloaties);
                 prepareCompositeState();
                 sceneCopy = copyScreen(sceneCopy, dstX, copyW, copyH);
                 srcX[copied] = dstX;

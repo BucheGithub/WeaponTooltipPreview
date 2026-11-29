@@ -52,6 +52,7 @@ public final class WeaponTooltipPreviewSettings {
     private static boolean delayEnabled;
     private static float previewDelay = DEFAULT_PREVIEW_DELAY;
     private static boolean sound = true;
+    private static boolean damageFloaties = true;
     private static String dummyVariantId = DEFAULT_DUMMY_VARIANT_ID;
     /** Explicit shield mode chosen in settings, or {@code null} for Auto (by damage type). */
     private static ShieldMode shieldModeOverride;
@@ -95,6 +96,11 @@ public final class WeaponTooltipPreviewSettings {
     /** The preview plays its sound, at the player's sound effects volume. */
     public static boolean sound() {
         return sound;
+    }
+
+    /** Floating damage numbers appear on enemy impacts in the preview. */
+    public static boolean damageFloaties() {
+        return damageFloaties;
     }
 
     public static String dummyVariantId() {
@@ -154,6 +160,7 @@ public final class WeaponTooltipPreviewSettings {
         Double delay = LunaSettings.getDouble(MOD_ID, "WeaponTooltipPreview_previewDelay");
         previewDelay = delay != null ? Math.max(0f, Math.min(MAX_PREVIEW_DELAY, delay.floatValue())) : DEFAULT_PREVIEW_DELAY;
         sound = !Boolean.FALSE.equals(LunaSettings.getBoolean(MOD_ID, "WeaponTooltipPreview_sound"));
+        damageFloaties = !Boolean.FALSE.equals(LunaSettings.getBoolean(MOD_ID, "WeaponTooltipPreview_damageFloaties"));
 
         String dummy = LunaSettings.getString(MOD_ID, "WeaponTooltipPreview_dummyShip");
         dummyVariantId = DEFAULT_DUMMY_VARIANT_ID;
@@ -172,10 +179,11 @@ public final class WeaponTooltipPreviewSettings {
         threatModeKey = keySetting("WeaponTooltipPreview_threatModeKey", Keyboard.KEY_F5);
         threatMissileKey = keySetting("WeaponTooltipPreview_threatMissileKey", Keyboard.KEY_F6);
         threatWingKey = keySetting("WeaponTooltipPreview_threatWingKey", Keyboard.KEY_F7);
-        Log.info("settings: mod %s (tooltips %s, campaign codex %s, battle codex %s), delay %s (%.2fs), sound %s, dummy %s, shield %s, keys shield=%s threat=%s %s %s",
+        Log.info("settings: mod %s (tooltips %s, campaign codex %s, battle codex %s), delay %s (%.2fs), sound %s, floaties %s, dummy %s, shield %s, keys shield=%s threat=%s %s %s",
                 previewsEnabled ? "on" : "off", tooltipPreviewsEnabled ? "on" : "off",
                 campaignCodexPreviewsEnabled ? "on" : "off", battleCodexPreviewsEnabled ? "on" : "off",
                 delayEnabled ? "on" : "off", previewDelay, sound ? "on" : "off",
+                damageFloaties ? "on" : "off",
                 dummyVariantId, shieldModeOverride != null ? shieldModeOverride : "AUTO",
                 Keyboard.getKeyName(shieldModeKey), Keyboard.getKeyName(threatModeKey),
                 Keyboard.getKeyName(threatMissileKey), Keyboard.getKeyName(threatWingKey));
